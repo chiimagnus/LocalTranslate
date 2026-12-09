@@ -1,89 +1,73 @@
 # LocalTranslate
 
-使用 Hy-MT3-1.8B 与 MLX Swift 在 Apple Silicon 上离线翻译。
-独立 Swift CLI，支持术语、上下文、风格、自定义指令和结构化翻译。
+在 Apple Silicon Mac 上离线翻译文字，支持多语言、术语库、个性化指令和 JSON 字符串翻译。
+可直接使用命令行，也可安装 [Tinycast 划词插件](extensions/tinycast/README.md)。
 
 ## 安装
 
-需要 Apple Silicon、macOS 26 或更新版本、当前 Xcode 和 SwiftPM 依赖。
-先将 [Hy-MT3-1.8B-MLX-4bit 模型](https://huggingface.co/Xylolabs/Hy-MT3-1.8B-MLX-4bit)
-下载至 `~/.local/share/models/Hy-MT3-1.8B-MLX-4bit/`，再运行：
+需要 macOS 26 或更新版本、Apple Silicon，以及支持 Swift 6.2 和 Metal 编译的 Xcode。
+首次构建需要获取 SwiftPM 依赖；模型须另行下载。
+
+1. 下载 [Hy-MT3-1.8B-MLX-4bit 模型文件](https://huggingface.co/Xylolabs/Hy-MT3-1.8B-MLX-4bit/tree/main)（约 1 GB），
+   将文件直接放在 `~/.local/share/models/Hy-MT3-1.8B-MLX-4bit/`。
+   所需文件为 `model.safetensors`、`model.safetensors.index.json`、`config.json`、
+   `generation_config.json`、`tokenizer.json`、`tokenizer_config.json`、`chat_template.jinja`；
+   同时保留 `LICENSE.txt` 和 `NOTICE`，不要多套一层目录。
+2. 在已检出的 LocalTranslate 仓库根目录执行：
+
+   ```bash
+   make install
+   ~/.local/bin/local-translate --version
+   ```
+
+将 `~/.local/bin` 加入 PATH 后即可直接使用 `local-translate`。
+升级时重新运行 `make install`，不会下载或删除模型，也不会修改用户配置。
+程序及 Metal 资源安装在 `~/.local/share/local-translate/runtime/`。
+
+翻译时无需网络、Python、Node.js、Tinycast 或常驻服务。
+CLI 不写翻译历史；模型按需加载，调用结束后释放。
+
+## 开始翻译
+
+原文通过标准输入（stdin）传入，译文输出到 stdout。以下示例使用 `--no-config`，
+不受个人配置影响。
 
 ```bash
-make install
-local-translate --help
+printf '%s' 'root cause' | local-translate --no-config zh
+printf '%s' '应变率' | local-translate --no-config en
+local-translate --no-config --to ja < article.txt
 ```
 
-安装不会自动下载模型。唯一命令位于 `~/.local/bin/local-translate`（该目录需在 PATH 中），
-程序和 Metal/SwiftPM 资源位于 `~/.local/share/local-translate/runtime/`。
-运行无须 Tinycast、Python、Node.js、网络或常驻服务，不记录翻译历史。
-需要划词翻译时，另行安装 [Tinycast 插件](extensions/tinycast/README.md)：`make install-tinycast`。
+未指定目标语言且没有配置时，默认 `auto`：待译内容含汉字则译成英文，否则译成中文。
+整个请求使用同一个目标语言；混合语言、其他语种请明确指定。
+`local-translate --languages` 列出语言代码与名称，也接受 `zh-CN` / `zh-Hans`（简体中文）、
+`zh-TW` / `zh-Hant`（繁体中文）。
 
-开发入口为 `make help`；模块和测试详见 [开发与验收](docs/development.md)。
+完整参数及输入上限以 `local-translate --help` 为准，版本可用 `local-translate --version` 查询。
 
-## CLI
+## 个性化翻译
 
-```bash
-printf '%s' 'root cause' | local-translate zh
-printf '%s' '鲁棒性' | local-translate en
-local-translate --to ja < article.txt
-local-translate --languages
-local-translate --version
-```
+术语库是 UTF-8 TSV 文件，每行两个非空字段：原文、译文，以 Tab 分隔。
+可选首行 `source<TAB>target`；忽略空行及相同映射，拒绝冲突译法。
+映射有方向，不会自动反转；只将匹配当前原文的词条加入翻译提示。
 
-原文从 stdin 读取 UTF-8；译文输出到 stdout，错误输出到 stderr 并以非零状态退出。
-不指定目标语言时为 `auto`：含汉字译为英文，否则译为中文。
-其他语种或混合语种请明确指定目标语言；`--languages` 列出官方 102 种语言代码，
-另支持 `zh-CN` / `zh-Hans` 和 `zh-TW` / `zh-Hant` 别名。
-
-### 自定义术语、风格与上下文
-
-术语文件为 UTF-8 TSV，每行原文、译文两个字段，以 Tab 分隔。
-可选首行 `source<TAB>target`；忽略空行和完全重复的映射，拒绝冲突译法。
-术语映射有方向，不会自动反转；只有原文匹配的词条加入提示词。
+例如，在新的工作目录创建术语库并翻译：
 
 ```bash
 printf 'strain rate\t应变率\nloading rate\t加载率\n' > terms.tsv
-local-translate zh --glossary terms.tsv --style academic \
-  --context "岩石动力学学术论文" \
-  --instruction "保留数值、单位和逻辑限定" < article.txt
+printf '%s' 'The strain rate increases.' | \
+  local-translate --no-config zh --glossary terms.tsv \
+  --style academic --context "岩石动力学论文" \
+  --instruction "保留数字、单位与逻辑限定"
 ```
 
-完整参数以实际安装版本的 `local-translate --help` 为准。
+风格可使用 `academic`、`formal`、`technical`、`literal`、`business`、
+`conversational`、`storytelling`、`elegant`、`humorous`，也可直接描述所需风格。
+背景可由 `--context-file` 从 UTF-8 文件读取，与 `--context` 二选一。
 
-风格预设：`academic`、`formal`、`technical`、`literal`、`business`、
-`conversational`、`storytelling`、`elegant`、`humorous`。
-也可直接传入自然语言风格描述。
+### 保存常用偏好
 
-### 保留分隔符与 JSON 结构
-
-```bash
-printf '%s' 'Start|||Pause|||Stop' | local-translate zh --delimiter '|||'
-printf '%s' '{"id":"save","label":"Save {name}","count":2}' | \
-  local-translate zh --format json --json-path /label
-```
-
-分隔符按字面匹配，重叠时最长优先。Swift 将原文拆成独立文本片段，保留原始
-分隔符、空段以及片段边缘的空白；模型只翻译各片段。同一次请求只加载一次模型，
-相同的完整提示词在请求内只推理一次，其他片段独立推理。跨片段语义不保证一致，
-可用上下文参数提供共同背景。请求完成后不保留译文缓存。
-JSON 模式在解码后的字符串值中匹配分隔符，而不是在 JSON 语法中匹配。
-
-JSON 模式仅将字符串值交给模型翻译，由 Swift 回填原始 JSON 字节骨架，保留
-键名、键顺序、层级、非字符串数据、原始缩进及未选中字段。
-指定 `--json-path` 后，只翻译对应字符串值。路径遵循 RFC 6901，
-例如 `/items/0/label`，`~0` 表示波浪号，`~1` 表示斜线，
-`--json-path=` 表示根字符串。不指定路径时翻译全部非空字符串值；
-对 ID、URL 等要求不变的字段，请显式指定待译路径。
-Swift 将 HTML/XML 标签及实体保留在推理之外，并检查常见变量占位符（含 printf
-宽度、精度和长度修饰）及新增分隔符，拒绝损坏结构的结果。不会把部分结果当作
-成功输出。标签间文本分别翻译，可能影响跨标签语序；不宣称支持完整 ICU MessageFormat
-或所有模板语法。JSON 解析受系统 Foundation 的嵌套深度限制。
-
-### 长期偏好
-
-可在 `~/.config/local-translate/config.json` 中维护常用配置，文件不存在时使用默认翻译。
-例如：
+在 `~/.config/local-translate/config.json` 中设置配置，例如：
 
 ```json
 {
@@ -95,25 +79,55 @@ Swift 将 HTML/XML 标签及实体保留在推理之外，并检查常见变量�
 }
 ```
 
-配置还支持 `context`（与 `context_file` 二选一）、`delimiters`（数组）、
-`format` 和 `json_paths`（数组）。配置中的相对路径以配置文件所在目录为准，
-命令行中的路径以当前工作目录为准。命令行优先于配置，重复传入的列表参数整体替换配置列表。
-`--config` 选用另一个配置，`--no-config` 忽略配置并回到基础模式。
-不存在的显式配置、不可读取的配置、非法 JSON、重复键、null、未知配置项或冲突参数
-都会报错，而不是静默回到默认配置。
+上述两个文件放在配置文件旁。其它可选字段为 `context`、`format`、
+`delimiters`（数组）及 `json_paths`（数组）。
 
-## 模型能力与限制
+命令行优先于配置，重复的列表参数整体替换对应配置列表；
+显式指定 `--format text` 时忽略配置中的 JSON 路径。
+配置内的相对路径以配置目录为准，命令行路径以当前目录为准。
+`--config` 选择另一份配置，`--no-config` 忽略配置，两者不能同时使用。
+配置缺失（默认路径除外）、非法内容、未知或重复键、null 和冲突选项均会报错。
 
-依据 [Hy-MT3 官方七种翻译任务](https://github.com/Tencent-Hunyuan/Hy-MT3#hy-mt3-translation-task-instruction-examples-chinese-english-comparison)，
-普通翻译的原始提示词和采样参数保持不变，分隔符和结构化数据由 Swift 保留结构。
-组合使用高级选项时，将术语、背景、风格和要求放在原文之前，减少模型误译指令的情况。
-自定义要求宜简短明确。术语、语义与个性化要求仍依赖模型遵循；即使结构校验通过，
-也可能漏译、误译、复述指令或改变数字写法。102 种语言代码不等于每种语言均达到可靠质量，
-重要文档仍需对照原文审校。
-每个待译片段输入上限 4096 tokens（含指令和背景），生成上限为自适应的 8192 tokens；
-普通文本不会自动拆分长篇文档，也没有宣称支持配置声明的 256K 上下文。
-批量翻译可将独立段落作为 JSON 字符串数组传入；Markdown 文档须先提取正文并保留
-代码、链接及格式结构，不能直接视为普通文本。超限、未正常停止、结构校验失败均返回错误。
+## 翻译界面字符串与分隔文本
+
+```bash
+printf '%s' 'Start|||Pause|||Stop' | \
+  local-translate --no-config zh --delimiter '|||'
+printf '%s' '{"id":"save","label":"Save {name}","count":2}' | \
+  local-translate --no-config zh --format json --json-path /label
+```
+
+- 分隔符按字面匹配，重叠时最长优先；每个指定分隔符都必须出现。
+  保留分隔符、空段和片段两端的空白。
+- JSON 仅翻译字符串值，保留键名、顺序、层级、非字符串数据、未选中字段及其原始格式。
+  不指定路径时会翻译所有非空白字符串值，因此 ID、URL 等字段应通过明确的待译路径排除。
+  路径遵循 RFC 6901，例如 `/items/0/label`；`~0` 表示波浪号，`~1` 表示斜线，
+  `--json-path=` 表示根字符串。路径须唯一指向字符串，可重复指定不同路径。
+- JSON 字符串中的常见变量（如 `{name}`、`%d`）以及可识别的 HTML/XML 标签、实体受到结构校验。
+  分隔符在解码后的字符串内匹配，不能跨越标签或实体边界。
+  不保证完整 HTML/XML、ICU MessageFormat 或 Markdown 的格式保真。
+
+输出到文件时，使用不同于原文件的路径。普通文本输出追加换行，JSON 和分隔文本不追加换行。
+参数、输入、推理或结构校验失败时，stderr 给出错误，返回非零退出码；未完成整次翻译不输出译文。
+
+## 使用限制
+
+长文需先按语义分段，可将各段作为 JSON 字符串数组一次提交。
+每段输入上限以帮助为准，包含模型模板、术语及上下文，不是字符数。
+生成上限也会随输入长度调整，最多 8192 tokens；超限或未正常结束时失败。
+独立片段的术语和语序可能不一致，可提供共同背景。
+
+Markdown、PDF 和其它富文档须先提取可翻译正文并保留原有结构，不直接把整份文件当作普通文字输入。
+结构校验不能证明语义正确；模型仍可能漏译、误译或改变数字写法，重要内容需审校。
+语言列表不代表每种语言都达到相同质量。
+
+模型来自 [腾讯 Hy-MT3](https://github.com/Tencent-Hunyuan/Hy-MT3)，MLX 量化由 Xylolabs 提供。
+模型包采用 Apache-2.0 许可，使用或分发时遵守随附的许可与署名要求。
+
+## 开发
+
+使用 `make help` 查看构建、安装与测试命令；
+模块职责、安装恢复及验收标准见[开发与验收](docs/development.md)。
 
 ## 许可
 
