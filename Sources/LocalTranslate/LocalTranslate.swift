@@ -24,7 +24,7 @@ struct LocalTranslate {
           --style <风格>         academic、technical、formal 等预设，或自定义风格。
           --instruction <文字>   自定义翻译要求，可重复指定。
           --delimiter <符号>     保留指定分隔符，可重复指定（必要时用 --delimiter=符号）。
-          --format text|json    JSON 模式保留结构、键名、非字符串数据及占位符。
+          --format text|json    JSON 模式保留结构、键名、非字符串数据、占位符及行内代码。
           --json-path <路径>     仅翻译指定 JSON Pointer 字符串值，可重复指定。
           --config <路径>        使用指定 JSON 配置（默认 ~/.config/local-translate/config.json）。
           --no-config           忽略配置文件。

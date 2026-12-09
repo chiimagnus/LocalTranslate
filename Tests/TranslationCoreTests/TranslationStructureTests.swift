@@ -77,7 +77,9 @@ final class TranslationStructureTests: XCTestCase {
         let expected = #"{"\u006B" : "Keep\/\uD83D\uDE00", "replace": "新\n\"文\"\\\u0001", "controls": "\u0000\r\u2028"}"#
         try assertRendered(source, ["Keep/😀", translated, "\u{0}\r\u{2028}"], expected)
         let rawText = " ```json\r\n{\"injected\":[null,true]}\t``` / 😀 \u{2028} "
-        let rendered = try TranslationStructure.renderJSON(source: #"["Text",null]"#, values: [rawText])
+        let original = rawText.replacingOccurrences(of: "😀", with: "Text")
+        let encoded = String(decoding: try JSONEncoder().encode(original), as: UTF8.self)
+        let rendered = try TranslationStructure.renderJSON(source: "[" + encoded + ",null]", values: [rawText])
         XCTAssertEqual(Array(try TranslationStructure.stringValues(in: rendered)[0].utf8), Array(rawText.utf8))
         XCTAssertTrue(rendered.hasSuffix(",null]"))
         try TranslationStructure.validateSource(rendered)
@@ -238,6 +240,19 @@ final class TranslationStructureTests: XCTestCase {
             assertRejected(source, ["你好 {name}"], because: "HTML/XML 标签")
         }
         try assertRendered(#""2 < 4 and 6 > 5""#, ["2 < 4，6 > 5"], #""2 < 4，6 > 5""#)
+    }
+
+    func testCodeSpansAreLiteralAndDoNotConfuseMarkup() throws {
+        let source = #""Run `<command> --help` and ``a ` b &amp; <x>``.""#
+        let expected = #""运行 `<command> --help` 和 ``a ` b &amp; <x>``。""#
+        try assertRendered(source, [#"运行 `<command> --help` 和 ``a ` b &amp; <x>``。"#], expected)
+        assertRejected(source, [#"运行 `<command> --帮助` 和 ``a ` b &amp; <x>``。"#], because: "代码")
+        assertRejected(#""Hello""#, ["`new`"], because: "代码")
+        let value = #"<a title='`x`'>``a ` b``</a> &amp; `unmatched"#
+        let expectedLiterals = ["<a title='`x`'>", "``a ` b``", "</a>", "&amp;"]
+        XCTAssertEqual(TranslationStructure.literalRanges(in: value).map { String(value.unicodeScalars[$0]) }, expectedLiterals)
+        let escaped = #"\`literal and <b>text</b>"#
+        XCTAssertEqual(TranslationStructure.literalRanges(in: escaped).map { String(escaped.unicodeScalars[$0]) }, ["<b>", "</b>"])
     }
 
     func testLongAttributeCannotDisableTagValidation() throws {

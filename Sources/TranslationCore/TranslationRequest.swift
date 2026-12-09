@@ -67,13 +67,13 @@ package struct TranslationRequest: Sendable {
         }
         let preserveLayout = format == .json || !delimiters.isEmpty
         let fields = try zip(values, layouts).map { value, explicitLayout in
-            // Tags and entities are syntax, not language. Lex their exact
-            // ranges rather than searching the entire field for each tag.
-            let layout = format == .json ? Self.splitMarkup(value, at: delimiters) : explicitLayout
+            // Code spans, tags and entities are literal syntax, not prose.
+            // Keep their complete ranges outside inference.
+            let layout = format == .json ? Self.splitLiterals(value, at: delimiters) : explicitLayout
             if format == .json, !delimiters.isEmpty {
                 let withinMarkers = layout.markers.flatMap { Self.split($0, at: delimiters).markers }
                 guard withinMarkers.map({ Data($0.utf8) }) == explicitLayout.markers.map({ Data($0.utf8) }) else {
-                    throw TranslationError.invalidArguments("分隔符不能跨越 HTML/XML 标签或实体边界。")
+                    throw TranslationError.invalidArguments("分隔符不能跨越 HTML/XML 标签、实体或行内代码边界。")
                 }
             }
             return Field(
@@ -228,7 +228,7 @@ package struct TranslationRequest: Sendable {
             }
             let result = zip(parts, field.markers).map { $0 + $1 }.joined() + (parts.last ?? "")
             // Re-split to catch newly generated or shifted delimiter boundaries.
-            let rendered = format == .json ? Self.splitMarkup(result, at: delimiters) : Self.split(result, at: delimiters)
+            let rendered = format == .json ? Self.splitLiterals(result, at: delimiters) : Self.split(result, at: delimiters)
             guard rendered.markers.map({ Data($0.utf8) }) == field.markers.map({ Data($0.utf8) }),
                   rendered.parts.map({ Data($0.utf8) }) == parts.map({ Data($0.utf8) }),
                   delimiters.isEmpty || Self.split(result, at: delimiters).markers.map({ Data($0.utf8) })
@@ -243,8 +243,8 @@ package struct TranslationRequest: Sendable {
         return values[0]
     }
 
-    private static func splitMarkup(_ text: String, at delimiters: [String]) -> (markers: [String], parts: [String]) {
-        let ranges = TranslationStructure.markupRanges(in: text)
+    private static func splitLiterals(_ text: String, at delimiters: [String]) -> (markers: [String], parts: [String]) {
+        let ranges = TranslationStructure.literalRanges(in: text)
         guard !ranges.isEmpty else { return split(text, at: delimiters) }
         let scalars = text.unicodeScalars
         var cursor = scalars.startIndex

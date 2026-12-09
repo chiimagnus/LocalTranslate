@@ -9,15 +9,20 @@ package enum TranslationStructure {
         _ = try tokens(in: Array(source.utf8))
     }
 
-    // Lex only literal markup; this is not a complete HTML/XML parser.
-    // Scan forward through quoted attributes rather than relying on ICU's
-    // backtracking limits for arbitrarily long tags.
-    static func markupRanges(in text: String) -> [Range<String.Index>] {
+    // Lex literal code spans, tags and entities, not an entire Markdown or HTML document.
+    // A code span owns its whole range, including any angle brackets inside.
+    static func literalRanges(in text: String) -> [Range<String.Index>] {
         let scalars = text.unicodeScalars
+        let codeClosures = backtickClosures(in: scalars)
         var cursor = scalars.startIndex
         var ranges: [Range<String.Index>] = []
         while cursor < scalars.endIndex {
             let start = cursor
+            if let end = codeClosures[start] {
+                ranges.append(start..<end)
+                cursor = end
+                continue
+            }
             let scalar = scalars[cursor]
             scalars.formIndex(after: &cursor)
             if scalar == "<" {
@@ -76,6 +81,41 @@ package enum TranslationStructure {
         return ranges
     }
 
+    // Index matching backtick runs once. A literal span closes at the next
+    // run of the same length; inner shorter or longer runs belong to its body.
+    // Backslash escapes outside a span suppress an opening run, not a closing run.
+    // The outer lexer still gives a previously opened HTML/XML tag precedence.
+    private static func backtickClosures(in scalars: String.UnicodeScalarView) -> [String.Index: String.Index] {
+        guard scalars.contains("`") else { return [:] }
+        var runs: [(start: String.Index, end: String.Index, length: Int, escaped: Bool)] = []
+        var cursor = scalars.startIndex
+        var backslashes = 0
+        while cursor < scalars.endIndex {
+            if scalars[cursor] == "`" {
+                let start = cursor
+                var length = 0
+                while cursor < scalars.endIndex, scalars[cursor] == "`" {
+                    length += 1
+                    scalars.formIndex(after: &cursor)
+                }
+                runs.append((start, cursor, length, backslashes % 2 != 0))
+                backslashes = 0
+            } else {
+                backslashes = scalars[cursor] == "\\" ? backslashes + 1 : 0
+                scalars.formIndex(after: &cursor)
+            }
+        }
+        var nextEndByLength: [Int: String.Index] = [:]
+        var closures: [String.Index: String.Index] = [:]
+        for run in runs.reversed() {
+            if !run.escaped, let end = nextEndByLength[run.length] {
+                closures[run.start] = end
+            }
+            nextEndByLength[run.length] = run.end
+        }
+        return closures
+    }
+
     private static func isXMLNameStart(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
         case 58, 65...90, 95, 97...122, 0xC0...0xD6, 0xD8...0xF6, 0xF8...0x2FF,
@@ -120,9 +160,9 @@ package enum TranslationStructure {
             guard try placeholders(in: sourceValue.text, offset: offset) == placeholders(in: translated, offset: offset) else {
                 throw Failure.placeholders(offset)
             }
-            let sourceTags = markupRanges(in: sourceValue.text).map { Array(String(sourceValue.text.unicodeScalars[$0]).utf8) }
-            let translatedTags = markupRanges(in: translated).map { Array(String(translated.unicodeScalars[$0]).utf8) }
-            guard sourceTags == translatedTags else { throw Failure.tags(offset) }
+            let sourceLiterals = literalRanges(in: sourceValue.text).map { Array(String(sourceValue.text.unicodeScalars[$0]).utf8) }
+            let translatedLiterals = literalRanges(in: translated).map { Array(String(translated.unicodeScalars[$0]).utf8) }
+            guard sourceLiterals == translatedLiterals else { throw Failure.literals(offset) }
 
             result.append(contentsOf: original[copiedThrough..<offset])
             result.append(contentsOf: try encoder.encode(translated))
@@ -303,7 +343,7 @@ package enum TranslationStructure {
     private enum Failure: LocalizedError {
         case invalidSource
         case invalidPath(String), ambiguousPath(String)
-        case valueCount(expected: Int, actual: Int), blankString(Int), placeholders(Int), tags(Int), validationLimit(Int)
+        case valueCount(expected: Int, actual: Int), blankString(Int), placeholders(Int), literals(Int), validationLimit(Int)
 
         var errorDescription: String? {
             switch self {
@@ -313,7 +353,7 @@ package enum TranslationStructure {
             case .valueCount(let expected, let actual): "译文字符串数量不匹配：需要 \(expected) 项，收到 \(actual) 项。"
             case .blankString(let offset): "空或纯空白的 JSON 字符串不得改变；非空白字符串不得译为空白（原文 UTF-8 字节偏移 \(offset)）。"
             case .placeholders(let offset): "译文改变了 JSON 字符串中的变量占位符（原文 UTF-8 字节偏移 \(offset)）。"
-            case .tags(let offset): "译文改变了 JSON 字符串中的 HTML/XML 标签或实体（原文 UTF-8 字节偏移 \(offset)）。"
+            case .literals(let offset): "译文改变了 JSON 字符串中的 HTML/XML 标签、实体或行内代码（原文 UTF-8 字节偏移 \(offset)）。"
             case .validationLimit(let offset): "无法完成 JSON 字符串的变量占位符和 HTML/XML 标签检查（原文 UTF-8 字节偏移 \(offset)）。"
             }
         }

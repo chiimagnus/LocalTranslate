@@ -93,6 +93,34 @@ final class TranslationRequestTests: XCTestCase {
         XCTAssertEqual(try inside.assemble(["打开", "关闭"]), #""<a title='x|y'>打开|关闭</a>""#)
     }
 
+    func testJSONCodeSpansOwnTheirEntireLiteralRange() throws {
+        let source = #"["Use `.github/features/<slug>/` now.","``value `x` <tag> &amp;``","<a title='`x`'>Open `<command> --help`</a>"]"#
+        let request = try TranslationRequest(source: source, target: .zh, format: .json)
+        XCTAssertEqual(request.prompts.count, 3)
+        XCTAssertTrue(request.prompts[0].hasSuffix("Use"))
+        XCTAssertTrue(request.prompts[1].hasSuffix("now."))
+        XCTAssertTrue(request.prompts[2].hasSuffix("Open"))
+        XCTAssertEqual(try request.assemble(["使用", "即可。", "打开"]),
+                       #"["使用 `.github/features/<slug>/` 即可。","``value `x` <tag> &amp;``","<a title='`x`'>打开 `<command> --help`</a>"]"#)
+        let explicit = try TranslationRequest(source: source, target: .zh,
+            delimiters: ["`.github/features/<slug>/`"], format: .json)
+        XCTAssertEqual(try explicit.assemble(["使用", "即可。", "打开"]),
+                       #"["使用 `.github/features/<slug>/` 即可。","``value `x` <tag> &amp;``","<a title='`x`'>打开 `<command> --help`</a>"]"#)
+        let codeOnly = try TranslationRequest(source: #""`<command> --help`""#, target: .zh, format: .json)
+        XCTAssertFalse(codeOnly.needsTranslation)
+        XCTAssertEqual(try codeOnly.assemble([]), #""`<command> --help`""#)
+    }
+
+    func testCodeSpanDelimiterBoundaries() throws {
+        let source = #""Before `a|b`|After""#
+        let request = try TranslationRequest(source: source, target: .zh, delimiters: ["|"], format: .json)
+        XCTAssertEqual(request.prompts.count, 2)
+        XCTAssertEqual(try request.assemble(["之前", "之后"]), #""之前 `a|b`|之后""#)
+        XCTAssertThrowsError(try TranslationRequest(source: source, target: .zh,
+            delimiters: ["b`|"], format: .json))
+        XCTAssertThrowsError(try request.assemble(["`new`", "之后"]))
+    }
+
     func testManyShortDelimitersBeforeARareDelimiter() throws {
         let source = String(repeating: "||", count: 8_192) + "<end>"
         let text = try TranslationRequest(source: source, target: .zh, delimiters: ["<end>", "||"])
