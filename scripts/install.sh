@@ -7,7 +7,10 @@ runtime="$data/runtime"
 bin="$HOME/.local/bin"
 launcher="$bin/local-translate"
 marker="# Managed by LocalTranslate"
+extension="$HOME/Library/Application Support/com.abueammar.tinycast.beta/extensions/local-translate"
+extension_source="$root/extensions/tinycast"
 paths=("$runtime" "$launcher")
+mode=cli
 targets=()
 workdirs=("" "")
 published_ids=("" "")
@@ -17,10 +20,16 @@ acquiring=0
 pending_signal=0
 lock=""
 
-if (( $# )); then
-  echo "Usage: make install" >&2
-  exit 2
-fi
+case "$#:$*" in
+  0:) ;;
+  1:--tinycast)
+    mode=tinycast
+    paths=("$extension")
+    workdirs=("")
+    published_ids=("")
+    ;;
+  *) echo "Usage: make install | make install-tinycast" >&2; exit 2 ;;
+esac
 
 exists() { [[ -e "$1" || -L "$1" ]]; }
 
@@ -54,9 +63,22 @@ retract() {
 check_target() {
   local target="$1" candidate="$2"
   exists "$candidate" || return 0
-  if [[ "$target" == "${targets[1]}" ]]; then
+  if [[ "$mode" == cli && "$target" == "${targets[1]}" ]]; then
     if [[ -L "$candidate" || ! -f "$candidate" ]] || ! grep -Fxq "$marker" "$candidate"; then
       echo "Refusing to overwrite an unrelated command: $target" >&2
+      exit 1
+    fi
+  elif [[ "$mode" == tinycast ]]; then
+    if [[ -L "$candidate" || ! -d "$candidate" || ! -f "$candidate/package.json" ]] ||
+       ! node -e '
+         const fs = require("node:fs");
+         const read = file => JSON.parse(fs.readFileSync(file, "utf8"));
+         try {
+           const actual = read(process.argv[1]), expected = read(process.argv[2]);
+           process.exit(actual.name === expected.name && actual.author === expected.author ? 0 : 1);
+         } catch { process.exit(1); }
+       ' "$candidate/package.json" "$extension_source/package.json"; then
+      echo "Refusing to overwrite an unrelated extension: $target" >&2
       exit 1
     fi
   elif [[ ! -L "$candidate" && ! -d "$candidate" ]]; then
@@ -117,7 +139,7 @@ cleanup() {
     if (( result != 0 )); then
       echo "Installation was published, but cleanup did not finish" >&2
     else
-      for target in "${paths[@]:1}"; do
+      for target in "${paths[@]}"; do
         printf 'installed %s\n' "$target"
       done
     fi
@@ -163,35 +185,64 @@ for target in "${targets[@]}"; do
   done
 done
 
-allocate_workdir 0 "${targets[0]%/*}/.runtime.XXXXXX"
-allocate_workdir 1 "${targets[1]%/*}/.local-translate.XXXXXX"
-stage="${workdirs[0]}/runtime"
-wrapper="${workdirs[1]}/local-translate"
-mkdir -m 700 "$stage"
+stage_cli() {
+  allocate_workdir 0 "${targets[0]%/*}/.runtime.XXXXXX"
+  allocate_workdir 1 "${targets[1]%/*}/.local-translate.XXXXXX"
+  local stage="${workdirs[0]}/runtime" wrapper binary metal invalid
+  wrapper="${workdirs[1]}/local-translate"
+  mkdir -m 700 "$stage"
 
-make --no-print-directory -C "$root" build OUTPUT="$stage"
-binary="$stage/local-translate"
-metal="$stage/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib"
-if [[ ! -f "$binary" || -L "$binary" || ! -s "$binary" || ! -x "$binary" ]]; then
-  echo "Missing staged executable: $binary" >&2
-  exit 1
-fi
-if [[ ! -f "$metal" || -L "$metal" || ! -s "$metal" ]]; then
-  echo "Missing staged Metal library: $metal" >&2
-  exit 1
-fi
-invalid="$(find "$stage" ! -type d ! -type f -print)"
-if [[ -n "$invalid" ]]; then
-  echo "Invalid staged runtime entry: $invalid" >&2
-  exit 1
-fi
+  make --no-print-directory -C "$root" build OUTPUT="$stage"
+  binary="$stage/local-translate"
+  metal="$stage/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib"
+  if [[ ! -f "$binary" || -L "$binary" || ! -s "$binary" || ! -x "$binary" ]]; then
+    echo "Missing staged executable: $binary" >&2
+    exit 1
+  fi
+  if [[ ! -f "$metal" || -L "$metal" || ! -s "$metal" ]]; then
+    echo "Missing staged Metal library: $metal" >&2
+    exit 1
+  fi
+  invalid="$(find "$stage" ! -type d ! -type f -print)"
+  if [[ -n "$invalid" ]]; then
+    echo "Invalid staged runtime entry: $invalid" >&2
+    exit 1
+  fi
 
-cat > "$wrapper" <<'EOF'
+  cat > "$wrapper" <<'EOF'
 #!/bin/sh
 # Managed by LocalTranslate
 exec "$HOME/.local/share/local-translate/runtime/local-translate" "$@"
 EOF
-chmod 755 "$wrapper"
+  chmod 755 "$wrapper"
+}
+
+stage_tinycast() {
+  allocate_workdir 0 "${targets[0]%/*}/.local-translate.XXXXXX"
+  local stage="${workdirs[0]}/local-translate"
+  mkdir -m 700 "$stage"
+  node - "$extension_source" "$stage" <<'NODE'
+const fs = require("node:fs"), path = require("node:path");
+const [source, stage] = process.argv.slice(2);
+const manifest = JSON.parse(fs.readFileSync(path.join(source, "package.json"), "utf8"));
+const files = ["package.json", ...manifest.commands.map(command => command.name + ".js"),
+  ...new Set([manifest.icon, ...manifest.commands.map(command => command.icon)]
+    .filter(Boolean).map(name => path.join("assets", name)))];
+for (const file of files) {
+  const from = path.join(source, file), to = path.join(stage, file);
+  const stat = fs.lstatSync(from);
+  if (!stat.isFile() || !stat.size) throw new Error("Invalid extension file: " + file);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(from, to);
+}
+NODE
+}
+
+if [[ "$mode" == cli ]]; then
+  stage_cli
+else
+  stage_tinycast
+fi
 
 for work in "${workdirs[@]}"; do
   mkdir "$work/previous"

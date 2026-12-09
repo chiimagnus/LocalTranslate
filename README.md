@@ -17,6 +17,7 @@ local-translate --help
 安装不会自动下载模型。唯一命令位于 `~/.local/bin/local-translate`（该目录需在 PATH 中），
 程序和 Metal/SwiftPM 资源位于 `~/.local/share/local-translate/runtime/`。
 运行无须 Tinycast、Python、Node.js、网络或常驻服务，不记录翻译历史。
+需要划词翻译时，另行安装 [Tinycast 插件](extensions/tinycast/README.md)：`make install-tinycast`。
 
 开发入口为 `make help`；模块和测试详见 [开发与验收](docs/development.md)。
 

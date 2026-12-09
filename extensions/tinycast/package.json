@@ -1,0 +1,27 @@
+{
+  "name": "local-translate",
+  "title": "Local Translate",
+  "description": "Offline selected-text translation via LocalTranslate CLI.",
+  "icon": "local-translate.png",
+  "author": "chii",
+  "platforms": [
+    "macOS"
+  ],
+  "license": "MIT",
+  "commands": [
+    {
+      "name": "local-translate",
+      "title": "本地翻译",
+      "description": "使用本地 AI 模型直接翻译选中文字",
+      "icon": "local-translate.png",
+      "mode": "no-view"
+    },
+    {
+      "name": "local-translate-view",
+      "title": "本地翻译结果",
+      "description": "展示划词翻译结果，由本地翻译命令调用",
+      "icon": "local-translate.png",
+      "mode": "view"
+    }
+  ]
+}
