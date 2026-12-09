@@ -1,0 +1,4 @@
+.codegraph
+**/.DS_Store
+.build/
+.swiftpm/
