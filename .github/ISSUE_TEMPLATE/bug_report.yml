@@ -1,0 +1,60 @@
+name: Bug report
+description: Report a problem
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: "中文优先，英文也可以。Chinese preferred; English is welcome."
+
+  - type: checkboxes
+    id: existing-search
+    attributes:
+      label: Existing issues
+      options:
+        - label: I checked for similar issues.
+          required: false
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      placeholder: |
+        What did you expect? What happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro-steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the command or plugin action, relevant options, and a short non-sensitive input when applicable.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: local-translate --version output or commit SHA
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: macOS version · Mac chip · relevant model or settings · Tinycast version and source app (if applicable)
+    validations:
+      required: true
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots, recording or logs
+      description: Optional. A short recording or log can help. Remove credentials, private source text, translations, and personal information before sharing.
+    validations:
+      required: false

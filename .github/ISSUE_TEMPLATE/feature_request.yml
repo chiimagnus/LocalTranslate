@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an idea
+title: "[Feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: "中文优先，英文也可以。Chinese preferred; English is welcome."
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What should it do?
+      description: Describe what you want to do, including any important behavior or limits.
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would this help?
+      description: What problem would it solve or what would become easier?
+    validations:
+      required: true
