@@ -11,16 +11,18 @@ XCODEBUILD = xcodebuild -scheme LocalTranslate -configuration Release \
 	-disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO ENABLE_CODE_COVERAGE=NO \
 	CLANG_ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO
 
-.PHONY: help doctor build install test test-swift test-install clean
+.PHONY: help doctor build install install-tinycast test test-swift test-install test-extension clean
 
 help:
 	@printf '%s\n' \
 		'LocalTranslate · 开发命令' \
 		'  make build             构建独立 Local Translate Release' \
 		'  make install           安装独立 CLI' \
-		'  make test              运行 Swift 和安装事务测试' \
+		'  make install-tinycast  安装 Tinycast 插件（CLI 需独立安装）' \
+		'  make test              运行 Swift、安装和插件测试' \
 		'  make test-swift        运行 Swift 宿主测试' \
 		'  make test-install      运行安装事务测试' \
+		'  make test-extension    运行 Tinycast 插件测试' \
 		'  make clean             清理项目内本地翻译构建产物' \
 		'  make doctor            检查工具链' \
 		'  make build OUTPUT=路径  将 Release 构建到空目录'
@@ -58,13 +60,19 @@ build:
 install:
 	@/bin/bash scripts/install.sh
 
-test: test-swift test-install
+install-tinycast:
+	@/bin/bash scripts/install.sh --tinycast
+
+test: test-swift test-install test-extension
 
 test-swift:
 	$(XCODEBUILD) -quiet -derivedDataPath "$$PWD/.build/xcode-tests" ENABLE_TESTABILITY=YES test
 
 test-install:
-	node --test Tests/InstallTests/install.test.js
+	node --test Tests/InstallTests/*.test.js
+
+test-extension:
+	node --test extensions/tinycast/extension.test.js
 
 clean:
 	rm -rf .build
