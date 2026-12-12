@@ -1,5 +1,5 @@
 const React = require("react");
-const { Action, ActionPanel, Clipboard, Detail, Icon, Keyboard, Toast, showToast } = require("@raycast/api");
+const { Action, ActionPanel, Clipboard, Detail, Icon, Toast, showToast } = require("@raycast/api");
 const { execFile } = require("node:child_process");
 const path = require("node:path");
 const os = require("node:os");
@@ -79,10 +79,10 @@ function Result({ text }) {
   // Both the selection and the translation are literal text, not Markdown.
   const literal = text => text.replace(/[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/g, "\\$&").replace(/\n/g, "  \n");
   const actions = h(ActionPanel, null,
-    state.text !== undefined ? copyAction("译文", state.text, Keyboard.Shortcut.Common.Copy) : null,
-    copyAction("原文", text),
-    state.text !== undefined ? speechAction("译文", state.text, { modifiers: ["cmd", "shift"], key: "r" }) : null,
-    speechAction("原文", text),
+    state.text !== undefined ? copyAction("译文", state.text, { modifiers: ["cmd"], key: "c" }) : null,
+    copyAction("原文", text, { modifiers: ["cmd"], key: "d" }),
+    state.text !== undefined ? speechAction("译文", state.text, { modifiers: ["cmd"], key: "r" }) : null,
+    speechAction("原文", text, { modifiers: ["cmd"], key: "l" }),
   );
   return h(Detail, {
     isLoading: state.loading === true,

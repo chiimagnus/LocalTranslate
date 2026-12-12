@@ -49,7 +49,6 @@ function setup(launchContext) {
   const api = {
     Action: "Action", Detail: "Detail", ActionPanel: "ActionPanel",
     Clipboard: { copy: async text => copied.push(text) },
-    Keyboard: { Shortcut: { Common: { Copy: { modifiers: ["cmd", "shift"], key: "c" } } } },
     Icon: { CopyClipboard: "copy", Speaker: "speaker", Stop: "stop" },
     Toast: { Style: { Success: "success", Failure: "failure" } }, showToast: async toast => { toasts.push(toast); },
   };
@@ -257,7 +256,7 @@ test("独立 CLI 未安装时显示安装提示", async () => {
   assert.match(result.render().props.markdown, /请先安装独立的 LocalTranslate CLI/);
 });
 
-test("仅译文操作绑定快捷键，朗读可停止、切换、结束和关闭", async () => {
+test("四项操作均使用 Command 加单个字母，朗读可停止、切换、结束和关闭", async () => {
   const { root, mount, calls, toasts } = setup({ text: "Hello world." });
   const selection = root.render();
   const result = mount(selection.type, selection.props);
@@ -266,13 +265,13 @@ test("仅译文操作绑定快捷键，朗读可停止、切换、结束和关�
     assert.ok(item, title);
     return item.props;
   }
-  assert.equal(action("复制原文").shortcut, undefined);
-  assert.equal(action("朗读原文").shortcut, undefined);
+  assert.equal(action("复制原文").shortcut?.key, "d");
+  assert.equal(action("朗读原文").shortcut?.key, "l");
   await action("朗读原文").onAction();
   assert.equal(calls[1].binary, "/usr/bin/say");
   assert.equal(calls[1].args.join(" "), "-v Samantha -f -");
   assert.equal(calls[1].options.input, "Hello world.");
-  assert.equal(action("停止朗读原文").shortcut, undefined);
+  assert.equal(action("停止朗读原文").shortcut?.key, "l");
   await action("停止朗读原文").onAction();
   assert.equal(calls[1].killed, true);
   calls[1].callback(new Error("cancelled"), "", "");
@@ -282,7 +281,7 @@ test("仅译文操作绑定快捷键，朗读可停止、切换、结束和关�
     const { modifiers, key } = item.props.shortcut;
     return [...modifiers].sort().join("+") + "+" + key;
   });
-  assert.deepEqual(Array.from(shortcuts), ["cmd+shift+c", "cmd+shift+r"]);
+  assert.deepEqual(Array.from(shortcuts), ["cmd+c", "cmd+d", "cmd+r", "cmd+l"]);
   await action("朗读原文").onAction();
   await action("朗读译文").onAction();
   assert.equal(calls[2].killed, true);
