@@ -1,15 +1,12 @@
 const { getFrontmostApplication, launchCommand, LaunchType, showHUD } = require("@raycast/api");
-const { execFile } = require("node:child_process");
-const path = require("node:path");
-const os = require("node:os");
-const binary = path.join(os.homedir(), ".local", "bin", "local-translate");
+const { runManaged, processError } = require("./managed-process");
 
 function readNativeSelection(bundleId) {
   return new Promise((resolve, reject) => {
-    execFile(binary, ["--capture-selection", bundleId], {
+    runManaged(["--capture-selection", bundleId], {
       encoding: "utf8", timeout: 8000,
     }, (error, stdout, stderr) => {
-      if (error) reject(new Error(error.code === "ENOENT" ? "请先安装独立的 LocalTranslate CLI。" : (String(stderr || "").trim() || error.message)));
+      if (error) reject(new Error(processError(error, stderr, "无法读取选区。")));
       else resolve(String(stdout));
     });
   });

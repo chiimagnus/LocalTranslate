@@ -11,7 +11,7 @@ XCODEBUILD = xcodebuild -scheme LocalTranslate -configuration Release \
 	-disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO ENABLE_CODE_COVERAGE=NO \
 	CLANG_ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO
 
-.PHONY: help doctor build install install-tinycast test test-swift test-install test-extension clean
+.PHONY: help doctor build install install-tinycast test test-swift test-install test-extension test-lifetime clean
 
 help:
 	@printf '%s\n' \
@@ -23,6 +23,7 @@ help:
 		'  make test-swift        运行 Swift 宿主测试' \
 		'  make test-install      运行安装事务测试' \
 		'  make test-extension    运行 Tinycast 插件测试' \
+		'  make test-lifetime     实测已构建 CLI 的进程生命周期' \
 		'  make clean             清理项目内本地翻译构建产物' \
 		'  make doctor            检查工具链' \
 		'  make build OUTPUT=路径  将 Release 构建到空目录'
@@ -73,6 +74,9 @@ test-install:
 
 test-extension:
 	node --test extensions/tinycast/extension.test.js
+
+test-lifetime:
+	node --test Tests/RuntimeTests/lifetime.test.js
 
 clean:
 	rm -rf .build

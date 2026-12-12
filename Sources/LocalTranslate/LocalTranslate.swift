@@ -12,6 +12,7 @@ struct LocalTranslate {
         Usage: local-translate [目标语言] [选项]
                local-translate --languages
                local-translate --capture-selection <bundle-id>
+               local-translate --speak
                local-translate --help | --version
 
         Options:
@@ -29,6 +30,8 @@ struct LocalTranslate {
           --config <路径>        使用指定 JSON 配置（默认 ~/.config/local-translate/config.json）。
           --no-config           忽略配置文件。
           --capture-selection   读取当前来源 App 的选区，不加载模型、不修改剪贴板。
+          --speak               朗读 stdin 文本，使用已安装的中英 Premium 音色。
+          --managed             仅供宿主调用：须置于首位，持续发送 SIGURG 维持任务；失联退出 125。
 
         Input:  从 stdin 读取 UTF-8 原文。每个待译片段含指令最多 \(TranslationRequest.maxInputTokens) tokens。
         Output: stdout 为完整译文；失败时 stderr 为错误信息，非零退出。
@@ -42,7 +45,10 @@ struct LocalTranslate {
         """
 
     static func main() async {
-        let args = Array(CommandLine.arguments.dropFirst())
+        var args = Array(CommandLine.arguments.dropFirst())
+        let lifetime: ManagedLifetime? = args.first == "--managed" ? ManagedLifetime() : nil
+        if lifetime != nil { args.removeFirst() }
+        defer { withExtendedLifetime(lifetime) {} }
         do {
             if args == ["--help"] || args == ["-h"] {
                 try writeOutput(help + "\n")
@@ -63,14 +69,12 @@ struct LocalTranslate {
                 try writeOutput(text)
                 return
             }
-            let cli = try TranslationCLI(arguments: args)
-            let data = try FileHandle.standardInput.readToEnd() ?? Data()
-            guard String(data: data, encoding: .utf8) != nil else {
-                throw TranslationError.invalidUTF8
+            if args == ["--speak"] {
+                try await SpeechPlayback.speak(try readInput())
+                return
             }
-            // The strict Foundation decoder validates UTF-8 but strips its BOM.
-            // Decode the validated bytes losslessly for structural translation.
-            let source = String(decoding: data, as: UTF8.self)
+            let cli = try TranslationCLI(arguments: args)
+            let source = try readInput()
             let request = try cli.request(source: source)
             let translation: String
             if request.needsTranslation {
@@ -84,6 +88,15 @@ struct LocalTranslate {
             try? FileHandle.standardError.write(contentsOf: Data((error.localizedDescription + "\n").utf8))
             exit(1)
         }
+    }
+
+    private static func readInput() throws -> String {
+        let data = try FileHandle.standardInput.readToEnd() ?? Data()
+        guard String(data: data, encoding: .utf8) != nil else {
+            throw TranslationError.invalidUTF8
+        }
+        // The strict Foundation decoder validates UTF-8 but strips its BOM.
+        return String(decoding: data, as: UTF8.self)
     }
 
     private static func writeOutput(_ text: String) throws {

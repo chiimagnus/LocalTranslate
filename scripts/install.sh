@@ -225,7 +225,7 @@ stage_tinycast() {
 const fs = require("node:fs"), path = require("node:path");
 const [source, stage] = process.argv.slice(2);
 const manifest = JSON.parse(fs.readFileSync(path.join(source, "package.json"), "utf8"));
-const files = ["package.json", ...manifest.commands.map(command => command.name + ".js"),
+const files = ["package.json", "managed-process.js", ...manifest.commands.map(command => command.name + ".js"),
   ...new Set([manifest.icon, ...manifest.commands.map(command => command.icon)]
     .filter(Boolean).map(name => path.join("assets", name)))];
 for (const file of files) {

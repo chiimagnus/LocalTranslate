@@ -7,15 +7,41 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "local-translate-view.js"), "utf8");
 const binaryPath = path.join(require("node:os").homedir(), ".local", "bin", "local-translate");
 const selectionSource = fs.readFileSync(path.join(__dirname, "local-translate.js"), "utf8");
+const managedSource = fs.readFileSync(path.join(__dirname, "managed-process.js"), "utf8");
+
+function fakeTimers() {
+  const pending = new Map();
+  let next = 0;
+  return {
+    pending,
+    setInterval(callback, delay) {
+      assert.equal(delay, 750);
+      const id = ++next;
+      pending.set(id, callback);
+      return id;
+    },
+    clearInterval(id) { pending.delete(id); },
+    tick() { for (const callback of [...pending.values()]) callback(); },
+  };
+}
+
+function loadModule(source, requireModule, timers = fakeTimers()) {
+  const module = { exports: {} };
+  vm.runInNewContext(source, {
+    module, __dirname, setInterval: timers.setInterval, clearInterval: timers.clearInterval,
+    require(name) {
+      if (name === "./managed-process") return loadModule(managedSource, requireModule, timers);
+      return requireModule(name);
+    },
+  });
+  return module.exports;
+}
 
 async function capture(text = "", options = {}) {
   const launches = [];
   const reads = [];
   const messages = [];
-  const module = { exports: {} };
-  vm.runInNewContext(selectionSource, {
-    module, __dirname,
-    require(name) {
+  const command = loadModule(selectionSource, name => {
       if (name === "@raycast/api") return {
         getFrontmostApplication: async () => {
           if (options.sourceError) throw options.sourceError;
@@ -32,9 +58,8 @@ async function capture(text = "", options = {}) {
         },
       };
       return require(name);
-    },
   });
-  await module.exports.default();
+  await command.default();
   assert.equal(launches.length + messages.length, 1);
   if (launches.length) {
     assert.equal(launches[0].name, "local-translate-view");
@@ -46,6 +71,7 @@ async function capture(text = "", options = {}) {
 function setup(launchContext) {
   let current;
   const calls = [], copied = [], toasts = [];
+  const timers = fakeTimers();
   const api = {
     Action: "Action", Detail: "Detail", ActionPanel: "ActionPanel",
     Clipboard: { copy: async text => copied.push(text) },
@@ -66,26 +92,26 @@ function setup(launchContext) {
       if (!(index in states)) states[index] = { current: initial };
       return states[index];
     },
-    useEffect(effect) {
+    useLayoutEffect(effect) {
       if (!current.rendered) current.effects.push(effect);
     },
   };
-  const module = { exports: {} };
-  vm.runInNewContext(source, {
-    module, __dirname,
-    require(name) {
+  const command = loadModule(source, name => {
       if (name === "react") return react;
       if (name === "@raycast/api") return api;
       if (name === "node:child_process") return {
         execFile(binary, args, options, callback) {
-          const call = { binary, args, options, callback, killed: false };
+          const call = { binary, args, options, callback, killed: false, signals: [] };
           calls.push(call);
-          return { kill: () => { call.killed = true; } };
+          return { kill(signal = "SIGTERM") {
+            call.signals.push(signal);
+            if (signal === "SIGTERM") call.killed = true;
+            return true;
+          } };
         },
       };
       return require(name);
-    },
-  });
+  }, timers);
 
   function mount(component, props) {
     const hooks = { states: [], index: 0, rendered: false, effects: [], cleanups: [] };
@@ -103,7 +129,7 @@ function setup(launchContext) {
       unmount() { hooks.cleanups.forEach(cleanup => cleanup?.()); },
     };
   }
-  return { root: mount(module.exports.default, { launchContext }), mount, calls, copied, toasts, api };
+  return { root: mount(command.default, { launchContext }), mount, calls, copied, toasts, api, timers };
 }
 
 for (const text of ["root cause", "  First line.\nSecond line.\n\n第三行。  "]) {
@@ -111,7 +137,7 @@ for (const text of ["root cause", "  First line.\nSecond line.\n\n第三行。  
     const { context, reads } = await capture(text);
     assert.equal(reads.length, 1);
     assert.equal(reads[0].binary, binaryPath);
-    assert.equal(reads[0].args.join(" "), "--capture-selection fixture.app");
+    assert.equal(reads[0].args.join(" "), "--managed --capture-selection fixture.app");
     const { root, mount, calls, copied, api } = setup(context);
     const selection = root.render();
     assert.equal(selection.props.text, text);
@@ -122,7 +148,7 @@ for (const text of ["root cause", "  First line.\nSecond line.\n\n第三行。  
     assert.ok(loading.props.markdown.indexOf("## 原文") < loading.props.markdown.indexOf("## 译文"));
     assert.equal(calls.length, 1);
     assert.equal(calls[0].binary, binaryPath);
-    assert.equal(calls[0].args.join(), "--no-config,auto");
+    assert.equal(calls[0].args.join(), "--managed,--no-config,auto");
     assert.equal(calls[0].options.input, text);
     calls[0].callback(null, "第一行\n第二行\n", "");
     const detail = result.render();
@@ -138,7 +164,7 @@ for (const text of ["root cause", "  First line.\nSecond line.\n\n第三行。  
     assert.equal(detail.props.actions.children.filter(Boolean).length, 4);
     assert.equal(detail.props.actions.children[0].props.title, "复制译文");
     result.unmount();
-    assert.equal(calls[0].killed, true);
+    assert.equal(calls[0].killed, false);
   });
 }
 
@@ -235,12 +261,19 @@ test("空白 stderr 仍显示有效的推理错误", async () => {
 
 test("取消翻译时终止推理进程", async () => {
   const { context } = await capture("hello");
-  const { root, mount, calls } = setup(context);
+  const { root, mount, calls, timers } = setup(context);
   const selection = root.render();
   const result = mount(selection.type, selection.props);
   result.render();
+  timers.tick();
+  assert.deepEqual(calls[0].signals, ["SIGURG"]);
   result.unmount();
   assert.equal(calls[0].killed, true);
+  assert.equal(timers.pending.size, 0);
+  timers.tick();
+  assert.deepEqual(calls[0].signals, ["SIGURG", "SIGTERM"]);
+  calls[0].callback(null, "late result", "");
+  assert.equal(result.render().props.isLoading, true);
 });
 
 
@@ -267,22 +300,16 @@ test("四项操作均使用 Command 加单个字母，朗读可停止、切换�
   }
   assert.equal(action("复制原文").shortcut?.key, "d");
   assert.equal(action("朗读原文").shortcut?.key, "l");
-  const catalog = "Lilian (Premium)    zh_CN    # 中文\nAva (Premium)       en_US    # English\n";
-  async function start(title, voice, input) {
+  async function start(title, input) {
     await action(title).onAction();
-    const listing = calls.at(-1);
-    assert.equal(listing.binary, "/usr/bin/say");
-    assert.deepEqual(Array.from(listing.args), ["-v", "?"]);
-    listing.callback(null, catalog, "");
     const playback = calls.at(-1);
-    assert.notEqual(playback, listing);
-    assert.equal(playback.binary, "/usr/bin/say");
-    assert.deepEqual(Array.from(playback.args), ["-v", voice, "-f", "-"]);
+    assert.equal(playback.binary, binaryPath);
+    assert.deepEqual(Array.from(playback.args), ["--managed", "--speak"]);
     assert.equal(playback.options.input, input);
     return playback;
   }
 
-  const original = await start("朗读原文", "Ava (Premium)", "Hello world.");
+  const original = await start("朗读原文", "Hello world.");
   assert.equal(action("停止朗读原文").shortcut?.key, "l");
   await action("停止朗读原文").onAction();
   assert.equal(original.killed, true);
@@ -294,14 +321,14 @@ test("四项操作均使用 Command 加单个字母，朗读可停止、切换�
     return [...modifiers].sort().join("+") + "+" + key;
   });
   assert.deepEqual(Array.from(shortcuts), ["cmd+c", "cmd+d", "cmd+r", "cmd+l"]);
-  const previous = await start("朗读原文", "Ava (Premium)", "Hello world.");
-  const translation = await start("朗读译文", "Lilian (Premium)", "你好，世界。");
+  const previous = await start("朗读原文", "Hello world.");
+  const translation = await start("朗读译文", "你好，世界。");
   assert.equal(previous.killed, true);
   previous.callback(new Error("cancelled"), "", "");
   action("停止朗读译文");
   translation.callback(null, "", "");
   action("朗读译文");
-  const failed = await start("朗读译文", "Lilian (Premium)", "你好，世界。");
+  const failed = await start("朗读译文", "你好，世界。");
   failed.callback(new Error("voice unavailable"), "", "missing voice");
   assert.equal(toasts[0].style, "failure");
   assert.match(toasts[0].message, /missing voice/);
@@ -311,22 +338,55 @@ test("四项操作均使用 Command 加单个字母，朗读可停止、切换�
   await action("停止朗读原文").onAction();
   assert.equal(checking.killed, true);
   const count = calls.length;
-  checking.callback(null, catalog, "");
+  checking.callback(null, "", "");
   assert.equal(calls.length, count);
   assert.equal(toasts.length, 1);
 
   await action("朗读译文").onAction();
   const missing = calls.at(-1);
   const beforeMissing = calls.length;
-  missing.callback(null, "Tingting            zh_CN    # 中文\n", "");
+  missing.callback(new Error("exit 1"), "", "请下载 Lilian Premium");
   assert.equal(calls.length, beforeMissing);
   assert.equal(toasts[1].style, "failure");
   assert.match(toasts[1].message, /Lilian.*Premium/);
   action("朗读译文");
 
-  const last = await start("朗读原文", "Ava (Premium)", "Hello world.");
+  const last = await start("朗读原文", "Hello world.");
   result.unmount();
   assert.equal(last.killed, true);
   last.callback(new Error("cancelled"), "", "");
   assert.equal(toasts.length, 2);
+});
+
+test("进程正常结束、租约失联及主动取消均停止续约", () => {
+  const timers = fakeTimers();
+  let completion;
+  const signals = [];
+  const completed = [];
+  const managed = loadModule(managedSource, name => name === "node:child_process" ? {
+    execFile(binary, args, options, callback) {
+      completion = callback;
+      return { kill(signal = "SIGTERM") { signals.push(signal); return true; } };
+    },
+  } : require(name), timers);
+  let job = managed.runManaged(["--speak"], { input: "hello" }, (...args) => completed.push(args));
+  timers.tick();
+  assert.deepEqual(signals, ["SIGURG"]);
+  completion(null, "", "");
+  assert.equal(timers.pending.size, 0);
+  job.cancel();
+  assert.deepEqual(signals, ["SIGURG"]);
+  assert.equal(completed.length, 1);
+  job = managed.runManaged(["--speak"], { input: "hello" }, (...args) => completed.push(args));
+  const expired = Object.assign(new Error("exit 125"), { code: 125 });
+  completion(expired, "", "");
+  assert.equal(timers.pending.size, 0);
+  assert.match(managed.processError(expired, "", ""), /失去连接/);
+  assert.equal(completed.length, 2);
+  job = managed.runManaged(["--speak"], { input: "hello" }, (...args) => completed.push(args));
+  job.cancel();
+  completion(null, "", "");
+  assert.equal(timers.pending.size, 0);
+  assert.equal(completed.length, 2);
+  assert.equal(signals.at(-1), "SIGTERM");
 });

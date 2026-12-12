@@ -38,8 +38,8 @@ function fixture(t) {
     assert.equal(fs.readFileSync(path.join(runtime, "keep"), "utf8"), "model runtime");
   }
   function assertPlugin() {
-    assert.deepEqual(fs.readdirSync(target).sort(), ["assets", "local-translate-view.js", "local-translate.js", "package.json"]);
-    for (const name of ["package.json", "local-translate.js", "local-translate-view.js", "assets/local-translate.png"]) {
+    assert.deepEqual(fs.readdirSync(target).sort(), ["assets", "local-translate-view.js", "local-translate.js", "managed-process.js", "package.json"]);
+    for (const name of ["package.json", "local-translate.js", "local-translate-view.js", "managed-process.js", "assets/local-translate.png"]) {
       assert.deepEqual(fs.readFileSync(path.join(target, name)), fs.readFileSync(path.join(source, name)));
     }
   }
