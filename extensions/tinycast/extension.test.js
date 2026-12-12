@@ -257,7 +257,7 @@ test("独立 CLI 未安装时显示安装提示", async () => {
   assert.match(result.render().props.markdown, /请先安装独立的 LocalTranslate CLI/);
 });
 
-test("原文和译文使用独立的宿主快捷键，朗读可停止、切换、结束和关闭", async () => {
+test("仅译文操作绑定快捷键，朗读可停止、切换、结束和关闭", async () => {
   const { root, mount, calls, toasts } = setup({ text: "Hello world." });
   const selection = root.render();
   const result = mount(selection.type, selection.props);
@@ -266,22 +266,23 @@ test("原文和译文使用独立的宿主快捷键，朗读可停止、切换�
     assert.ok(item, title);
     return item.props;
   }
-  assert.equal(action("复制原文").shortcut.key, "c");
+  assert.equal(action("复制原文").shortcut, undefined);
+  assert.equal(action("朗读原文").shortcut, undefined);
   await action("朗读原文").onAction();
   assert.equal(calls[1].binary, "/usr/bin/say");
   assert.equal(calls[1].args.join(" "), "-v Samantha -f -");
   assert.equal(calls[1].options.input, "Hello world.");
-  assert.equal(action("停止朗读原文").shortcut.key, "r");
+  assert.equal(action("停止朗读原文").shortcut, undefined);
   await action("停止朗读原文").onAction();
   assert.equal(calls[1].killed, true);
   calls[1].callback(new Error("cancelled"), "", "");
   assert.equal(toasts.length, 0);
   calls[0].callback(null, "你好，世界。\n", "");
-  const shortcuts = result.render().props.actions.children.filter(Boolean).map(item => {
+  const shortcuts = result.render().props.actions.children.filter(item => item?.props.shortcut).map(item => {
     const { modifiers, key } = item.props.shortcut;
     return [...modifiers].sort().join("+") + "+" + key;
   });
-  assert.deepEqual(Array.from(shortcuts), ["cmd+shift+c", "cmd+opt+shift+c", "cmd+shift+r", "cmd+opt+shift+r"]);
+  assert.deepEqual(Array.from(shortcuts), ["cmd+shift+c", "cmd+shift+r"]);
   await action("朗读原文").onAction();
   await action("朗读译文").onAction();
   assert.equal(calls[2].killed, true);

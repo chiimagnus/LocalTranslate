@@ -66,7 +66,6 @@ function Result({ text }) {
     });
   }
 
-  const sourceShortcut = key => ({ modifiers: ["cmd", "shift", "opt"], key });
   const speechAction = (label, value, shortcut) => h(Action, {
     title: (speaking === label ? "停止朗读" : "朗读") + label,
     icon: speaking === label ? Icon.Stop : Icon.Speaker,
@@ -81,9 +80,9 @@ function Result({ text }) {
   const literal = text => text.replace(/[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/g, "\\$&").replace(/\n/g, "  \n");
   const actions = h(ActionPanel, null,
     state.text !== undefined ? copyAction("译文", state.text, Keyboard.Shortcut.Common.Copy) : null,
-    copyAction("原文", text, sourceShortcut("c")),
+    copyAction("原文", text),
     state.text !== undefined ? speechAction("译文", state.text, { modifiers: ["cmd", "shift"], key: "r" }) : null,
-    speechAction("原文", text, sourceShortcut("r")),
+    speechAction("原文", text),
   );
   return h(Detail, {
     isLoading: state.loading === true,
