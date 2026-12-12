@@ -26,8 +26,21 @@ enum SelectionCapture {
 
         let application = AXUIElementCreateApplication(app.processIdentifier)
         let window = element(attribute(application, kAXFocusedWindowAttribute))
+
+        // Chromium-based browsers activate their native accessibility tree when
+        // an assistive client queries the application's role. Query it before
+        // asking for focus; a web renderer may need time to publish its tree.
+        _ = attribute(application, kAXRoleAttribute)
         let deadline = ContinuousClock.now + .seconds(2)
-        let focused = focusedElement(in: application, window: window)
+        let focusDeadline = ContinuousClock.now + .milliseconds(750)
+        var focused = focusedElement(in: application, window: window)
+        while focused == nil, ContinuousClock.now < focusDeadline {
+            Thread.sleep(forTimeInterval: 0.05)
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
+                  sameElement(window, element(attribute(application, kAXFocusedWindowAttribute)))
+            else { throw Failure.sourceChanged }
+            focused = focusedElement(in: application, window: window)
+        }
 
         // Prefer the focus chain. The web selection belongs to the web area,
         // even when the focused element is a paragraph, link or inline control.

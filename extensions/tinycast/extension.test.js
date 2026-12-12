@@ -8,25 +8,27 @@ const source = fs.readFileSync(path.join(__dirname, "local-translate-view.js"), 
 const binaryPath = path.join(require("node:os").homedir(), ".local", "bin", "local-translate");
 const selectionSource = fs.readFileSync(path.join(__dirname, "local-translate.js"), "utf8");
 
-async function capture(getSelectedText, options = {}) {
+async function capture(text = "", options = {}) {
   const launches = [];
-  const fallback = [];
+  const reads = [];
   const messages = [];
   const module = { exports: {} };
   vm.runInNewContext(selectionSource, {
     module, __dirname,
     require(name) {
       if (name === "@raycast/api") return {
-        getSelectedText,
-        getFrontmostApplication: async () => ({ bundleId: "fixture.app" }),
+        getFrontmostApplication: async () => {
+          if (options.sourceError) throw options.sourceError;
+          return options.source === undefined ? { bundleId: "fixture.app" } : options.source;
+        },
         LaunchType: { UserInitiated: "userInitiated" },
         launchCommand: async options => { launches.push(options); },
         showHUD: async message => { messages.push(message); },
       };
       if (name === "node:child_process") return {
         execFile(binary, args, opts, callback) {
-          fallback.push({ binary, args, opts });
-          callback(options.fallbackError || null, options.fallbackText || "", options.fallbackStderr || "");
+          reads.push({ binary, args, opts });
+          callback(options.error || null, text, options.stderr || "");
         },
       };
       return require(name);
@@ -38,7 +40,7 @@ async function capture(getSelectedText, options = {}) {
     assert.equal(launches[0].name, "local-translate-view");
     assert.equal(launches[0].type, "userInitiated");
   }
-  return { context: launches[0]?.context, fallback, messages };
+  return { context: launches[0]?.context, reads, messages };
 }
 
 function setup(launchContext) {
@@ -46,7 +48,6 @@ function setup(launchContext) {
   const calls = [], copied = [];
   const api = {
     Action: "Action", Detail: "Detail", ActionPanel: "ActionPanel",
-    getSelectedText: () => assert.fail("翻译页面不得重新读取选区"),
     Clipboard: { copy: async text => copied.push(text) },
     Keyboard: { Shortcut: { Common: { Copy: "cmd-shift-c" } } },
     Toast: { Style: { Success: "success" } }, showToast: async () => {},
@@ -101,10 +102,10 @@ function setup(launchContext) {
 
 for (const text of ["root cause", "  First line.\nSecond line.\n\n第三行。  "]) {
   test("划词直接启动翻译，完整保留选区：" + JSON.stringify(text), async () => {
-    let reads = 0;
-    const { context, fallback } = await capture(async () => { reads++; return text; });
-    assert.equal(reads, 1);
-    assert.equal(fallback.length, 0);
+    const { context, reads } = await capture(text);
+    assert.equal(reads.length, 1);
+    assert.equal(reads[0].binary, binaryPath);
+    assert.equal(reads[0].args.join(" "), "--capture-selection fixture.app");
     const { root, mount, calls, copied, api } = setup(context);
     const selection = root.render();
     assert.equal(selection.props.text, text);
@@ -132,54 +133,46 @@ for (const text of ["root cause", "  First line.\nSecond line.\n\n第三行。  
   });
 }
 
-for (const [selection, expected] of [
-  ["", "没有读取到选中文字"], [" \n\t", "没有读取到选中文字"],
-  [null, "没有读取到选中文字"],
-  [new Error("getSelectedText (no selection) is not supported in Tinycast extensions."), "来源 App 未提供可读取的选区"],
-  [new Error("getSelectedText (no target application) is not supported in Tinycast extensions."), "没有可读取的来源 App"],
-  [new Error("getSelectedText without the Accessibility permission is not supported in Tinycast extensions."), "Tinycast 的权限状态"],
-  [new Error("host unavailable"), "读取选区失败：host unavailable"],
-]) {
-  test("没有可读选区时仅显示 HUD，不打开翻译窗口：" + String(selection), async () => {
-    const { context, messages } = await capture(async () => {
-      if (selection instanceof Error) throw selection;
-      return selection;
-    });
+for (const text of ["", " \n\t"]) {
+  test("空选区仅显示 HUD，不打开翻译窗口：" + JSON.stringify(text), async () => {
+    const { context, reads, messages } = await capture(text);
     assert.equal(context, undefined);
-    assert.equal(messages.length, 1);
-    assert.ok(messages[0].includes(expected));
+    assert.equal(reads.length, 1);
+    assert.match(messages[0], /没有读取到选中文字/);
   });
 }
 
-test("网页宿主接口失败后由原生读取恢复选区", async () => {
-  const text = "  Web selection.\nSecond line.  ";
-  const { context, fallback } = await capture(async () => {
-    throw new Error("getSelectedText (no selection) is not supported in Tinycast extensions.");
-  }, { fallbackText: text });
-  assert.equal(context.text, text);
-  assert.equal(fallback.length, 1);
-  assert.equal(fallback[0].binary, binaryPath);
-  assert.equal(fallback[0].args.join(" "), "--capture-selection fixture.app");
-  const { root } = setup(context);
-  assert.equal(root.render().props.text, text);
-});
-
-test("来源 App 改变时不自动翻译其他选区", async () => {
-  const { context, fallback, messages } = await capture(async () => "", {
-    fallbackError: new Error("exit 1"),
-    fallbackStderr: "来源 App 已改变，请在原 App 中重新触发。",
-  });
-  assert.equal(fallback.length, 1);
-  assert.equal(context, undefined);
-  assert.match(messages[0], /来源 App 已改变/);
-});
-
-test("权限与宿主错误不会触发原生回退", async () => {
-  for (const reason of ["getSelectedText without the Accessibility permission", "no target application", "host unavailable"]) {
-    const { context, fallback, messages } = await capture(async () => { throw new Error(reason); });
+test("原生读取失败直接报告真实错误，不启动翻译", async () => {
+  for (const reason of [
+    "来源 App 未提供可读取的选区。",
+    "来源 App 已改变，请在原 App 中重新触发。",
+    "本地读取程序没有辅助功能权限。",
+    "无法唯一确认当前网页的选区。",
+  ]) {
+    const { context, reads, messages } = await capture("", {
+      error: new Error("exit 1"), stderr: reason,
+    });
     assert.equal(context, undefined);
-    assert.equal(messages.length, 1);
-    assert.equal(fallback.length, 0);
+    assert.equal(reads.length, 1);
+    assert.equal(messages[0], reason);
+  }
+});
+
+test("原生读取超时且 stderr 为空白时仍报告错误", async () => {
+  const { context, reads, messages } = await capture("", {
+    error: new Error("selection timed out"), stderr: " \n",
+  });
+  assert.equal(context, undefined);
+  assert.equal(reads.length, 1);
+  assert.equal(messages[0], "selection timed out");
+});
+
+test("没有有效来源 App 时不启动原生读取", async () => {
+  for (const options of [{ source: null }, { source: {} }, { sourceError: new Error("host unavailable") }]) {
+    const { context, reads, messages } = await capture("", options);
+    assert.equal(context, undefined);
+    assert.equal(reads.length, 0);
+    assert.match(messages[0], /没有可读取的来源 App/);
   }
 });
 
@@ -195,14 +188,14 @@ test("无有效原文的结果入口仅提示划词，不读取选区或启动�
 });
 
 test("连续触发分别传递各自的原文", async () => {
-  const first = await capture(async () => "first");
-  const second = await capture(async () => "second");
+  const first = await capture("first");
+  const second = await capture("second");
   assert.equal(setup(first.context).root.render().props.text, "first");
   assert.equal(setup(second.context).root.render().props.text, "second");
 });
 
 test("推理失败时保留原文和错误，不展示输入表单或复制按钮", async () => {
-  const { context } = await capture(async () => "root cause");
+  const { context } = await capture("root cause");
   const { root, mount, calls, api } = setup(context);
   const selection = root.render();
   const result = mount(selection.type, selection.props);
@@ -218,7 +211,7 @@ test("推理失败时保留原文和错误，不展示输入表单或复制按�
 });
 
 test("空白 stderr 仍显示有效的推理错误", async () => {
-  const { context } = await capture(async () => "root cause");
+  const { context } = await capture("root cause");
   const { root, mount, calls } = setup(context);
   const selection = root.render();
   const result = mount(selection.type, selection.props);
@@ -232,7 +225,7 @@ test("空白 stderr 仍显示有效的推理错误", async () => {
 });
 
 test("取消翻译时终止推理进程", async () => {
-  const { context } = await capture(async () => "hello");
+  const { context } = await capture("hello");
   const { root, mount, calls } = setup(context);
   const selection = root.render();
   const result = mount(selection.type, selection.props);
@@ -244,7 +237,7 @@ test("取消翻译时终止推理进程", async () => {
 
 test("独立 CLI 未安装时显示安装提示", async () => {
   const missing = Object.assign(new Error("spawn failed"), { code: "ENOENT" });
-  const captured = await capture(async () => "", { fallbackError: missing });
+  const captured = await capture("", { error: missing });
   assert.match(captured.messages[0], /请先安装独立的 LocalTranslate CLI/);
   const { root, mount, calls } = setup({ text: "hello" });
   const selection = root.render();
