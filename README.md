@@ -1,6 +1,6 @@
 # LocalTranslate
 
-在 Apple Silicon Mac 上离线翻译文字，支持多语言、术语库、个性化指令和 JSON 字符串翻译。
+在 Apple Silicon Mac 上离线翻译和朗读文字。支持多语言翻译、术语库、个性化指令及 JSON 字符串翻译。
 可直接使用命令行，也可安装 [Tinycast 划词插件](extensions/tinycast/README.md)。
 
 ## 安装
@@ -24,13 +24,12 @@
 升级时重新运行 `make install`，不会下载或删除模型，也不会修改用户配置。
 程序及 Metal 资源安装在 `~/.local/share/local-translate/runtime/`。
 
-翻译时无需网络、Python、Node.js、Tinycast 或常驻服务。
-CLI 不写翻译历史；模型按需加载，调用结束后释放。
+CLI 运行时无需 Python、Node.js 或 Tinycast。翻译不联网、不保存历史；
+每次调用按需加载模型，任务结束后释放，不运行常驻服务。
 
 ## 开始翻译
 
-原文通过标准输入（stdin）传入，译文输出到 stdout。以下示例使用 `--no-config`，
-不受个人配置影响。
+原文从标准输入（stdin）读入，译文写到 stdout。以下示例使用 `--no-config` 忽略个人配置。
 
 ```bash
 printf '%s' 'root cause' | local-translate --no-config zh
@@ -43,12 +42,26 @@ local-translate --no-config --to ja < article.txt
 `local-translate --languages` 列出语言代码与名称，也接受 `zh-CN` / `zh-Hans`（简体中文）、
 `zh-TW` / `zh-Hant`（繁体中文）。
 
-完整参数及输入上限以 `local-translate --help` 为准，版本可用 `local-translate --version` 查询。
+完整参数及输入上限见 `local-translate --help`。
+在终端按 Ctrl+C 可中断当前翻译。
+
+## 朗读
+
+在 macOS「系统设置 → 无障碍 → 阅读与朗读 → 系统声音」中下载普通话黎潋（Lilian (Premium)）
+和美式英语 Ava (Premium)。文本含汉字时使用黎潋，否则使用 Ava；不自动下载或降级音色。
+
+```bash
+printf '%s' 'Hello world.' | local-translate --speak
+local-translate --speak < article.txt
+```
+
+朗读直接播放声音，不加载翻译模型、不读取翻译配置、不保存音频文件。按 Ctrl+C 停止。
+本项目不提供听写、录音或麦克风采集。
 
 ## 个性化翻译
 
 术语库是 UTF-8 TSV 文件，每行两个非空字段：原文、译文，以 Tab 分隔。
-可选首行 `source<TAB>target`；忽略空行及相同映射，拒绝冲突译法。
+可选首行 `source<TAB>target`；忽略空行及重复映射，拒绝冲突译法。
 映射有方向，不会自动反转；只将匹配当前原文的词条加入翻译提示。
 
 例如，在新的工作目录创建术语库并翻译：
@@ -79,14 +92,14 @@ printf '%s' 'The strain rate increases.' | \
 }
 ```
 
-上述两个文件放在配置文件旁。其它可选字段为 `context`、`format`、
+上述两个文件放在配置文件旁。其他可选字段为 `context`、`format`、
 `delimiters`（数组）及 `json_paths`（数组）。
 
-命令行优先于配置，重复的列表参数整体替换对应配置列表；
+命令行优先于配置，指定的列表整体替换对应配置列表；
 显式指定 `--format text` 时忽略配置中的 JSON 路径。
 配置内的相对路径以配置目录为准，命令行路径以当前目录为准。
 `--config` 选择另一份配置，`--no-config` 忽略配置，两者不能同时使用。
-配置缺失（默认路径除外）、非法内容、未知或重复键、null 和冲突选项均会报错。
+默认配置文件可以不存在；显式指定的配置缺失、格式错误、未知或重复键、null 和冲突选项均会报错。
 
 ## 翻译界面字符串与分隔文本
 
@@ -118,9 +131,9 @@ printf '%s' '{"id":"save","label":"Save {name}","count":2}' | \
 生成上限也会随输入长度调整，最多 8192 tokens；超限或未正常结束时失败。
 独立片段的术语和语序可能不一致，可提供共同背景。
 
-Markdown、PDF 和其它富文档须先提取可翻译正文并保留原有结构，不直接把整份文件当作普通文字输入。
-回填 Markdown 译文时按项目的语义软换行规范重新排版，并保留段落、列表缩进及代码、链接和表格。
-JSON 模式返回字符串译文，不负责 Markdown 排版，也不会强制改变界面字符串的行宽。
+Markdown、PDF 和其他富文档须先提取正文，翻译后按原结构回填。
+Markdown 回填按项目规范语义换行，保留段落、列表缩进、代码、链接和表格。
+JSON 模式不负责文档排版或界面字符串换行。
 结构校验不能证明语义正确；模型仍可能漏译、误译或改变数字写法，重要内容需审校。
 语言列表不代表每种语言都达到相同质量。
 
