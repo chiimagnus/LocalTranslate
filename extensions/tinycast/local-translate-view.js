@@ -48,12 +48,8 @@ function Result({ text }) {
     const current = { label, child: null };
     speech.current = current;
     setSpeaking(label);
-    // Use the installed macOS voices for the plugin's Chinese/English workflow.
-    // Send the literal text through stdin, never shell arguments or disk.
-    const voice = /\p{Script=Han}/u.test(value) ? "Tingting" : "Samantha";
-    current.child = execFile("/usr/bin/say", ["-v", voice, "-f", "-"], {
-      input: value, encoding: "utf8",
-    }, (error, stdout, stderr) => {
+    const voice = /\p{Script=Han}/u.test(value) ? "Lilian (Premium)" : "Ava (Premium)";
+    const finish = (error, stdout, stderr) => {
       if (speech.current !== current) return;
       speech.current = null;
       setSpeaking(null);
@@ -63,6 +59,20 @@ function Result({ text }) {
           message: String(stderr || "").trim() || error.message,
         });
       }
+    };
+    // say can silently substitute the default voice when a voice is missing.
+    current.child = execFile("/usr/bin/say", ["-v", "?"], {
+      encoding: "utf8", timeout: 5000,
+    }, (error, stdout, stderr) => {
+      if (speech.current !== current) return;
+      if (error) return finish(error, stdout, stderr);
+      if (!stdout.split("\n").some(line => line.startsWith(voice + " "))) {
+        return finish(new Error("请在系统设置 → 无障碍 → 阅读与朗读中下载 " + voice + "。"));
+      }
+      // Send literal text through stdin, not arguments or temporary files.
+      current.child = execFile("/usr/bin/say", ["-v", voice, "-f", "-"], {
+        input: value, encoding: "utf8",
+      }, finish);
     });
   }
 

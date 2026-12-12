@@ -267,14 +267,26 @@ test("四项操作均使用 Command 加单个字母，朗读可停止、切换�
   }
   assert.equal(action("复制原文").shortcut?.key, "d");
   assert.equal(action("朗读原文").shortcut?.key, "l");
-  await action("朗读原文").onAction();
-  assert.equal(calls[1].binary, "/usr/bin/say");
-  assert.equal(calls[1].args.join(" "), "-v Samantha -f -");
-  assert.equal(calls[1].options.input, "Hello world.");
+  const catalog = "Lilian (Premium)    zh_CN    # 中文\nAva (Premium)       en_US    # English\n";
+  async function start(title, voice, input) {
+    await action(title).onAction();
+    const listing = calls.at(-1);
+    assert.equal(listing.binary, "/usr/bin/say");
+    assert.deepEqual(Array.from(listing.args), ["-v", "?"]);
+    listing.callback(null, catalog, "");
+    const playback = calls.at(-1);
+    assert.notEqual(playback, listing);
+    assert.equal(playback.binary, "/usr/bin/say");
+    assert.deepEqual(Array.from(playback.args), ["-v", voice, "-f", "-"]);
+    assert.equal(playback.options.input, input);
+    return playback;
+  }
+
+  const original = await start("朗读原文", "Ava (Premium)", "Hello world.");
   assert.equal(action("停止朗读原文").shortcut?.key, "l");
   await action("停止朗读原文").onAction();
-  assert.equal(calls[1].killed, true);
-  calls[1].callback(new Error("cancelled"), "", "");
+  assert.equal(original.killed, true);
+  original.callback(new Error("cancelled"), "", "");
   assert.equal(toasts.length, 0);
   calls[0].callback(null, "你好，世界。\n", "");
   const shortcuts = result.render().props.actions.children.filter(item => item?.props.shortcut).map(item => {
@@ -282,22 +294,39 @@ test("四项操作均使用 Command 加单个字母，朗读可停止、切换�
     return [...modifiers].sort().join("+") + "+" + key;
   });
   assert.deepEqual(Array.from(shortcuts), ["cmd+c", "cmd+d", "cmd+r", "cmd+l"]);
-  await action("朗读原文").onAction();
-  await action("朗读译文").onAction();
-  assert.equal(calls[2].killed, true);
-  assert.equal(calls[3].args.join(" "), "-v Tingting -f -");
-  assert.equal(calls[3].options.input, "你好，世界。");
-  calls[2].callback(new Error("cancelled"), "", "");
+  const previous = await start("朗读原文", "Ava (Premium)", "Hello world.");
+  const translation = await start("朗读译文", "Lilian (Premium)", "你好，世界。");
+  assert.equal(previous.killed, true);
+  previous.callback(new Error("cancelled"), "", "");
   action("停止朗读译文");
-  calls[3].callback(null, "", "");
+  translation.callback(null, "", "");
   action("朗读译文");
-  await action("朗读译文").onAction();
-  calls[4].callback(new Error("voice unavailable"), "", "missing voice");
+  const failed = await start("朗读译文", "Lilian (Premium)", "你好，世界。");
+  failed.callback(new Error("voice unavailable"), "", "missing voice");
   assert.equal(toasts[0].style, "failure");
   assert.match(toasts[0].message, /missing voice/);
+
   await action("朗读原文").onAction();
-  result.unmount();
-  assert.equal(calls[5].killed, true);
-  calls[5].callback(new Error("cancelled"), "", "");
+  const checking = calls.at(-1);
+  await action("停止朗读原文").onAction();
+  assert.equal(checking.killed, true);
+  const count = calls.length;
+  checking.callback(null, catalog, "");
+  assert.equal(calls.length, count);
   assert.equal(toasts.length, 1);
+
+  await action("朗读译文").onAction();
+  const missing = calls.at(-1);
+  const beforeMissing = calls.length;
+  missing.callback(null, "Tingting            zh_CN    # 中文\n", "");
+  assert.equal(calls.length, beforeMissing);
+  assert.equal(toasts[1].style, "failure");
+  assert.match(toasts[1].message, /Lilian.*Premium/);
+  action("朗读译文");
+
+  const last = await start("朗读原文", "Ava (Premium)", "Hello world.");
+  result.unmount();
+  assert.equal(last.killed, true);
+  last.callback(new Error("cancelled"), "", "");
+  assert.equal(toasts.length, 2);
 });
