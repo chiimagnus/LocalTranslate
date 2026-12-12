@@ -45,12 +45,13 @@ async function capture(text = "", options = {}) {
 
 function setup(launchContext) {
   let current;
-  const calls = [], copied = [];
+  const calls = [], copied = [], toasts = [];
   const api = {
     Action: "Action", Detail: "Detail", ActionPanel: "ActionPanel",
     Clipboard: { copy: async text => copied.push(text) },
-    Keyboard: { Shortcut: { Common: { Copy: "cmd-shift-c" } } },
-    Toast: { Style: { Success: "success" } }, showToast: async () => {},
+    Keyboard: { Shortcut: { Common: { Copy: { modifiers: ["cmd", "shift"], key: "c" } } } },
+    Icon: { CopyClipboard: "copy", Speaker: "speaker", Stop: "stop" },
+    Toast: { Style: { Success: "success", Failure: "failure" } }, showToast: async toast => { toasts.push(toast); },
   };
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
@@ -59,6 +60,12 @@ function setup(launchContext) {
       const index = current.index++;
       if (!(index in states)) states[index] = initial;
       return [states[index], next => { states[index] = next; }];
+    },
+    useRef(initial) {
+      const { states } = current;
+      const index = current.index++;
+      if (!(index in states)) states[index] = { current: initial };
+      return states[index];
     },
     useEffect(effect) {
       if (!current.rendered) current.effects.push(effect);
@@ -97,7 +104,7 @@ function setup(launchContext) {
       unmount() { hooks.cleanups.forEach(cleanup => cleanup?.()); },
     };
   }
-  return { root: mount(module.exports.default, { launchContext }), mount, calls, copied, api };
+  return { root: mount(module.exports.default, { launchContext }), mount, calls, copied, toasts, api };
 }
 
 for (const text of ["root cause", "  First line.\nSecond line.\n\n第三行。  "]) {
@@ -113,7 +120,7 @@ for (const text of ["root cause", "  First line.\nSecond line.\n\n第三行。  
     const result = mount(selection.type, selection.props);
     const loading = result.render();
     assert.equal(loading.props.isLoading, true);
-    assert.match(loading.props.markdown, /## 原文/);
+    assert.ok(loading.props.markdown.indexOf("## 原文") < loading.props.markdown.indexOf("## 译文"));
     assert.equal(calls.length, 1);
     assert.equal(calls[0].binary, binaryPath);
     assert.equal(calls[0].args.join(), "--no-config,auto");
@@ -122,11 +129,14 @@ for (const text of ["root cause", "  First line.\nSecond line.\n\n第三行。  
     const detail = result.render();
     assert.equal(detail.props.isLoading, false);
     assert.match(detail.props.markdown, /第一行  \n第二行/);
-    assert.match(detail.props.markdown, /## 原文/);
+    assert.ok(detail.props.markdown.indexOf("## 原文") < detail.props.markdown.indexOf("## 译文"));
     const copy = detail.props.actions.children.find(item => item?.props.title === "复制译文");
     await copy.props.onAction();
     assert.deepEqual(copied, ["第一行\n第二行"]);
-    assert.equal(detail.props.actions.children.length, 1);
+    const original = detail.props.actions.children.find(item => item?.props.title === "复制原文");
+    await original.props.onAction();
+    assert.deepEqual(copied, ["第一行\n第二行", text]);
+    assert.equal(detail.props.actions.children.filter(Boolean).length, 4);
     assert.equal(detail.props.actions.children[0].props.title, "复制译文");
     result.unmount();
     assert.equal(calls[0].killed, true);
@@ -194,19 +204,19 @@ test("连续触发分别传递各自的原文", async () => {
   assert.equal(setup(second.context).root.render().props.text, "second");
 });
 
-test("推理失败时保留原文和错误，不展示输入表单或复制按钮", async () => {
+test("推理失败时保留原文操作，仅隐藏译文操作", async () => {
   const { context } = await capture("root cause");
   const { root, mount, calls, api } = setup(context);
   const selection = root.render();
   const result = mount(selection.type, selection.props);
-  assert.equal(result.render().props.actions, undefined);
+  assert.equal(result.render().props.actions.children.filter(Boolean).length, 2);
   calls[0].callback(new Error("exit 1"), "", "原文超出输入限制");
   const detail = result.render();
   assert.equal(detail.type, api.Detail);
   assert.equal(detail.props.isLoading, false);
   assert.match(detail.props.markdown, /原文超出输入限制/);
   assert.match(detail.props.markdown, /root cause/);
-  assert.equal(detail.props.actions, undefined);
+  assert.deepEqual(Array.from(detail.props.actions.children.filter(Boolean), item => item.props.title), ["复制原文", "朗读原文"]);
   result.unmount();
 });
 
@@ -220,7 +230,7 @@ test("空白 stderr 仍显示有效的推理错误", async () => {
   const detail = result.render();
   assert.match(detail.props.markdown, /exit 1/);
   assert.match(detail.props.markdown, /root cause/);
-  assert.equal(detail.props.actions, undefined);
+  assert.deepEqual(Array.from(detail.props.actions.children.filter(Boolean), item => item.props.title), ["复制原文", "朗读原文"]);
   result.unmount();
 });
 
@@ -245,4 +255,49 @@ test("独立 CLI 未安装时显示安装提示", async () => {
   result.render();
   calls[0].callback(missing, "", "");
   assert.match(result.render().props.markdown, /请先安装独立的 LocalTranslate CLI/);
+});
+
+test("原文和译文使用独立的宿主快捷键，朗读可停止、切换、结束和关闭", async () => {
+  const { root, mount, calls, toasts } = setup({ text: "Hello world." });
+  const selection = root.render();
+  const result = mount(selection.type, selection.props);
+  function action(title) {
+    const item = result.render().props.actions.children.find(item => item?.props.title === title);
+    assert.ok(item, title);
+    return item.props;
+  }
+  assert.equal(action("复制原文").shortcut.key, "c");
+  await action("朗读原文").onAction();
+  assert.equal(calls[1].binary, "/usr/bin/say");
+  assert.equal(calls[1].args.join(" "), "-v Samantha -f -");
+  assert.equal(calls[1].options.input, "Hello world.");
+  assert.equal(action("停止朗读原文").shortcut.key, "r");
+  await action("停止朗读原文").onAction();
+  assert.equal(calls[1].killed, true);
+  calls[1].callback(new Error("cancelled"), "", "");
+  assert.equal(toasts.length, 0);
+  calls[0].callback(null, "你好，世界。\n", "");
+  const shortcuts = result.render().props.actions.children.filter(Boolean).map(item => {
+    const { modifiers, key } = item.props.shortcut;
+    return [...modifiers].sort().join("+") + "+" + key;
+  });
+  assert.deepEqual(Array.from(shortcuts), ["cmd+shift+c", "cmd+opt+shift+c", "cmd+shift+r", "cmd+opt+shift+r"]);
+  await action("朗读原文").onAction();
+  await action("朗读译文").onAction();
+  assert.equal(calls[2].killed, true);
+  assert.equal(calls[3].args.join(" "), "-v Tingting -f -");
+  assert.equal(calls[3].options.input, "你好，世界。");
+  calls[2].callback(new Error("cancelled"), "", "");
+  action("停止朗读译文");
+  calls[3].callback(null, "", "");
+  action("朗读译文");
+  await action("朗读译文").onAction();
+  calls[4].callback(new Error("voice unavailable"), "", "missing voice");
+  assert.equal(toasts[0].style, "failure");
+  assert.match(toasts[0].message, /missing voice/);
+  await action("朗读原文").onAction();
+  result.unmount();
+  assert.equal(calls[5].killed, true);
+  calls[5].callback(new Error("cancelled"), "", "");
+  assert.equal(toasts.length, 1);
 });
